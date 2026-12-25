@@ -36,7 +36,6 @@ namespace ShiftKey
         [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
         [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr window, out Box box);
         [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr window, ref Dot dot);
-        [DllImport("user32.dll")] static extern bool GetCursorPos(out Dot dot);
         [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
         [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "VkKeyScanW")] static extern short VkKeyScan(char letter);
         [DllImport("user32.dll", EntryPoint = "MapVirtualKeyW")] static extern uint MapVirtualKey(uint key, uint kind);
@@ -96,7 +95,7 @@ namespace ShiftKey
 
         // ---- Positions are kept as a share of the window, so moving it or changing resolution does not matter.
 
-        Rectangle Area()
+        public Rectangle Area()
         {
             Box box;
             var corner = new Dot();
@@ -105,19 +104,27 @@ namespace ShiftKey
             return new Rectangle(corner.X, corner.Y, box.Right, box.Bottom);
         }
 
-        public PointF MouseShare()
+        // Where a step's box is on the screen now.
+        public Rectangle ToScreen(Step step)
         {
-            Dot dot;
-            GetCursorPos(out dot);
             var area = Area();
-            if (!area.Contains(dot.X, dot.Y)) throw new StopRun("The mouse is outside the game window. Point at it and press the hotkey again.");
-            return new PointF((dot.X - area.X) / (float)area.Width, (dot.Y - area.Y) / (float)area.Height);
+            var box = step.In(area.Size);
+            box.Offset(area.Location);
+            return box;
         }
 
-        public Point ToScreen(PointF share)
+        // ---- Looking at the screen
+
+        public static Bitmap Look(Rectangle area)
         {
-            var area = Area();
-            return new Point(area.X + (int)Math.Round(share.X * area.Width), area.Y + (int)Math.Round(share.Y * area.Height));
+            var picture = new Bitmap(area.Width, area.Height);
+            using (var g = Graphics.FromImage(picture)) g.CopyFromScreen(area.Location, Point.Empty, area.Size);
+            return picture;
+        }
+
+        public Colours ColoursAt(Step step)
+        {
+            using (var picture = Look(ToScreen(step))) return Colours.Of(picture, new Rectangle(Point.Empty, picture.Size));
         }
 
         // ---- Input

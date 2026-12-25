@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -12,7 +13,7 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("ShiftKey")]
-[assembly: AssemblyVersion("3.0.0.0")]
+[assembly: AssemblyVersion("4.0.0.0")]
 [assembly: TargetFramework(".NETFramework,Version=v4.7.2")]
 
 namespace ShiftKey
@@ -24,9 +25,49 @@ namespace ShiftKey
         public Keys Hotkey = Keys.Control | Keys.Shift | Keys.F9;
         public Keys MenuHotkey = Keys.Control | Keys.Shift | Keys.F10;
         public bool InGame = true, TryOldCodes, PressEnter = true;
-        public string Game = "oak2";
+        public string Game = "oak2"; // whose codes are entered, or AllGames
+
+        // With OtherGames on, any game's codes go into the running game, which is Box.
+        public const string AllGames = "all";
+        public bool OtherGames;
+        public string Box = "oak2";
         public decimal EnterDelay = 1, AnswerWait = 5;
+        public int MissLimit = 5; // pause after this many codes in a row without a pass, 0 for never
         public Dictionary<string, MenuSteps> Menus = new Dictionary<string, MenuSteps>();
+
+        // What the overlay shows between its arrows: one game, or on the website possibly several.
+        [ScriptIgnore] public string Choice
+        {
+            get
+            {
+                if (!InGame && Games.Count != 1) return Games.Count == Catalog.Games.Length ? "All games" : Games.Count + " games";
+                if (InGame && Game == AllGames) return "All games";
+                return Catalog.NameOf(Catalog.Games, InGame ? Game : Games[0]).Replace("Borderlands: ", "").Replace(" from the Borderlands", "");
+            }
+        }
+
+        // The overlay's arrows. In a game only those with a code box are offered. On the website "All games" comes first.
+        public void Turn(int step)
+        {
+            var all = Catalog.Games.Select(g => g.Id).ToList();
+            if (InGame)
+            {
+                if (OtherGames) all.Insert(0, AllGames);
+                else all.RemoveAll(id => Catalog.MenuOf(id) == null);
+                Game = all[(all.IndexOf(Game) + step + all.Count) % all.Count];
+                return;
+            }
+            var at = Games.Count == 1 ? all.IndexOf(Games[0]) + 1 : 0;
+            at = (at + step + all.Count + 1) % (all.Count + 1);
+            Games = at == 0 ? all : new List<string> { all[at - 1] };
+        }
+
+        public void ToggleOtherGames()
+        {
+            OtherGames = !OtherGames;
+            if (OtherGames) Box = Game;
+            Game = OtherGames ? AllGames : Box;
+        }
 
         static string FilePath { get { return Path.Combine(App.DataDir, "settings.json"); } }
         [ScriptIgnore] public bool Exists { get { return File.Exists(FilePath); } }
@@ -48,7 +89,7 @@ namespace ShiftKey
 
     public static class App
     {
-        public const string UserAgent = "ShiftKey/3.0";
+        public const string UserAgent = "ShiftKey/4.0";
         public static readonly string AppDir = AppDomain.CurrentDomain.BaseDirectory;
         public static readonly string DataDir = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ShiftKey");

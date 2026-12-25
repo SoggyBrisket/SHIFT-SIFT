@@ -13,14 +13,13 @@ using System.Windows.Forms;
 
 namespace ShiftKey
 {
-    public class Overlay : Form
+    public class Overlay : Floating
     {
         static readonly Color Back = Color.FromArgb(24, 26, 31), Ink = Color.FromArgb(240, 240, 236), Muted = Color.FromArgb(160, 164, 172),
             Track = Color.FromArgb(52, 56, 64), Gold = Color.FromArgb(246, 190, 60), Red = Color.FromArgb(240, 112, 100);
 
         class Hit { public Rectangle Area; public string Name; }
 
-        readonly float scale;
         readonly Settings settings;
         readonly Action<string> command;
         readonly List<Hit> buttons = new List<Hit>();
@@ -33,36 +32,10 @@ namespace ShiftKey
         {
             this.settings = settings;
             this.command = command;
-            using (var g = Graphics.FromHwnd(IntPtr.Zero)) scale = g.DpiX / 96f;
-            FormBorderStyle = FormBorderStyle.None;
-            ShowInTaskbar = false;
-            TopMost = true;
-            StartPosition = FormStartPosition.Manual;
             BackColor = Back;
             Opacity = 0.94;
-            DoubleBuffered = true;
             Text = "ShiftKey overlay";
-            Size = new Size(S(420), S(318));
-        }
-
-        int S(float value) { return (int)Math.Round(value * scale); }
-
-        // Never take keyboard focus from the game, not even when a button here is clicked.
-        protected override bool ShowWithoutActivation { get { return true; } }
-        protected override CreateParams CreateParams
-        {
-            get
-            {
-                var p = base.CreateParams;
-                p.ExStyle |= 0x08000000 | 0x00000080 | 0x00000008; // no-activate, tool window, topmost
-                return p;
-            }
-        }
-
-        protected override void WndProc(ref Message m)
-        {
-            if (m.Msg == 0x0021) { m.Result = (IntPtr)3; return; } // WM_MOUSEACTIVATE: MA_NOACTIVATE
-            base.WndProc(ref m);
+            Size = new Size(S(420), S(352));
         }
 
         public void Show(Progress progress)
@@ -78,20 +51,25 @@ namespace ShiftKey
             Invalidate();
         }
 
-        // Moves to the other side of the screen when it covers a place that is about to be clicked.
-        public void MoveOff(Point spot)
+        // Moves to the corner of the screen that leaves a part of the game free, when it covers that part.
+        public void MoveOff(Rectangle part)
         {
-            if (!Visible || !Bounds.Contains(spot)) return;
-            var area = Screen.FromPoint(spot).WorkingArea;
-            var left = area.Left + S(20);
-            var right = area.Right - Width - S(20);
-            Left = spot.X < area.Left + area.Width / 2 ? right : left;
+            part.Inflate(S(8), S(8));
+            if (!Visible || !Bounds.IntersectsWith(part)) return;
+            var area = Rectangle.Inflate(Screen.FromRectangle(part).WorkingArea, -S(20), -S(20));
+            Location = new[] { area.Right - Width, area.Left }
+                .SelectMany(x => new[] { new Point(x, area.Top), new Point(x, area.Bottom - Height) })
+                .OrderBy(p => { var both = Rectangle.Intersect(new Rectangle(p, Size), part); return both.Width * both.Height; }).First();
         }
 
         protected override void OnMouseDown(MouseEventArgs e)
         {
             var hit = buttons.FirstOrDefault(b => b.Area.Contains(e.Location));
-            if (hit != null) command(hit.Name);
+            if (hit != null)
+            {
+                Capture = false; // the button may hide this window before the mouse is let go
+                command(hit.Name);
+            }
             else { dragging = true; grab = e.Location; }
         }
 
@@ -113,15 +91,17 @@ namespace ShiftKey
             using (var normal = new Font("Segoe UI", 13 * scale, GraphicsUnit.Pixel))
             using (var small = new Font("Segoe UI", 12 * scale, GraphicsUnit.Pixel))
             {
-                Line(g, shown.Headline, big, shown.Problem ? Red : Ink, left, S(14), width - S(56), S(22));
-                Button(g, small, "hide", "Hide", Width - S(66), S(12), S(48), false);
+                Line(g, shown.Headline, big, shown.Problem ? Red : Ink, left, S(14), width - S(108), S(22));
+                Button(g, small, "hide", "Hide", Width - S(120), S(12), S(48), false);
+                Button(g, small, "close", "Close", Width - S(66), S(12), S(48), false);
                 Line(g, shown.Detail, normal, Ink, left, S(42), width, S(38), true);
 
                 using (var brush = new SolidBrush(Track)) g.FillRectangle(brush, left, S(88), width, S(8));
                 if (shown.Total > 0)
                     using (var brush = new SolidBrush(Gold)) g.FillRectangle(brush, left, S(88), width * shown.Done / shown.Total, S(8));
                 if (shown.Total > 0)
-                    Line(g, shown.Done + " entered    " + (shown.Total - shown.Done) + " left", small, Ink, left, S(102), width, S(18));
+                    Line(g, shown.Done + " entered    " + (shown.Total - shown.Done) + " left" + (settings.InGame ? "    " + shown.Passed + " passed    "
+                        + shown.Failed + " failed    " + shown.Unknown + " unknown" : ""), small, Ink, left, S(102), width, S(18));
 
                 var y = S(124);
                 foreach (var item in shown.Recent)
@@ -141,17 +121,23 @@ namespace ShiftKey
 
                 Button(g, small, "game-mode", "In the game", left, S(206), S(92), settings.InGame);
                 Button(g, small, "web-mode", "Website", left + S(98), S(206), S(74), !settings.InGame);
-                if (settings.InGame)
-                {
-                    Button(g, small, "previous", "<", left + S(180), S(206), S(24), false);
-                    Line(g, Catalog.NameOf(Catalog.Games, settings.Game).Replace("Borderlands: ", ""), small, Ink, left + S(208), S(211), width - S(236), S(18), false, true);
-                    Button(g, small, "next", ">", left + width - S(24), S(206), S(24), false);
-                }
+                Button(g, small, "previous", "<", left + S(180), S(206), S(24), false);
+                Line(g, settings.Choice, small, Ink, left + S(208), S(211), width - S(236), S(18), false, true);
+                Button(g, small, "next", ">", left + width - S(24), S(206), S(24), false);
 
-                if (shown.Teaching == Teach.Submit || shown.Teaching == Teach.Close)
+                var boxes = shown.Teaching == Teach.Box || shown.Teaching == Teach.Submit || shown.Teaching == Teach.Answer || shown.Teaching == Teach.Close;
+                if (boxes) Button(g, small, "start", "Drag a box", left, S(240), S(84), true);
+                if (shown.Teaching == Teach.Submit) Button(g, small, "use-enter", "Enter does it", left + S(90), S(240), S(104), false);
+                else if (shown.Teaching == Teach.Answer) Button(g, small, "use-none", "It shows no colour", left + S(90), S(240), S(130), false);
+                else if (shown.Teaching == Teach.Colour)
                 {
-                    Button(g, small, "use-enter", "Enter does it", left, S(240), S(104), false);
-                    if (shown.Teaching == Teach.Close) Button(g, small, "use-none", "Nothing to close", left + S(110), S(240), S(120), false);
+                    Button(g, small, "use-passed", "It passed", left, S(240), S(90), false);
+                    Button(g, small, "use-failed", "It failed", left + S(96), S(240), S(90), false);
+                }
+                else if (shown.Teaching == Teach.Close)
+                {
+                    Button(g, small, "use-none", "Nothing to close", left + S(90), S(240), S(120), false);
+                    Button(g, small, "use-enter", "Enter does it", left + S(216), S(240), S(104), false);
                 }
                 else if (shown.Teaching == Teach.Done)
                 {
@@ -161,7 +147,13 @@ namespace ShiftKey
                     Button(g, small, "update", "Update codes", left + S(258), S(240), S(126), false);
                 }
                 Button(g, small, "used", "Used codes", left, S(274), S(90), false);
-                if (settings.InGame) Button(g, small, "teach", "Teach menu again", left + S(96), S(274), S(126), false);
+                if (settings.InGame)
+                {
+                    Button(g, small, "teach", "Teach menu again", left + S(96), S(274), S(120), false);
+                    Button(g, small, "retry", "Retry failed", left + S(222), S(274), S(82), false);
+                }
+                if (settings.InGame && shown.Teaching == Teach.Done)
+                    Button(g, small, "others", "Other games' codes: " + (settings.OtherGames ? "on" : "off"), left, S(308), S(180), settings.OtherGames);
                 Button(g, small, "settings", "Settings", left + width - S(74), S(274), S(74), false);
             }
         }
@@ -191,6 +183,7 @@ namespace ShiftKey
         readonly CheckBox old = new CheckBox { Text = "Also try old codes that are probably expired (slower)" };
         readonly CheckBox enter = new CheckBox { Text = "On the website, press Enter after typing the code" };
         readonly NumericUpDown enterDelay = Seconds(0.2m, 10), answerWait = Seconds(1, 60);
+        readonly NumericUpDown missLimit = new NumericUpDown { Minimum = 0, Maximum = 100 };
         readonly Settings settings;
 
         public SettingsWindow(Settings settings)
@@ -204,7 +197,7 @@ namespace ShiftKey
             MaximizeBox = MinimizeBox = false;
             TopMost = true;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(460, 500);
+            ClientSize = new Size(460, 528);
 
             Put(new Label { Text = "Start, pause and point" }, 16, 14, 210, 18);
             Put(new Label { Text = "Show or hide the overlay" }, 240, 14, 210, 18);
@@ -220,25 +213,28 @@ namespace ShiftKey
             Put(answerWait, 384, 115, 60, 24);
             enterDelay.Value = Math.Max(enterDelay.Minimum, Math.Min(enterDelay.Maximum, settings.EnterDelay));
             answerWait.Value = Math.Max(answerWait.Minimum, Math.Min(answerWait.Maximum, settings.AnswerWait));
-            Put(old, 16, 144, 428, 24);
+            Put(new Label { Text = "Pause after this many codes in a row without a pass, 0 for never" }, 16, 146, 364, 18);
+            Put(missLimit, 384, 143, 60, 24);
+            missLimit.Value = Math.Max(missLimit.Minimum, Math.Min(missLimit.Maximum, settings.MissLimit));
+            Put(old, 16, 172, 428, 24);
             old.Checked = settings.TryOldCodes;
 
-            Put(new Label { Text = "On the website: games" }, 16, 180, 210, 18);
-            Put(new Label { Text = "On the website: platforms" }, 258, 180, 190, 18);
-            Put(games, 16, 200, 230, 140);
-            Put(platforms, 258, 200, 186, 140);
+            Put(new Label { Text = "On the website: games" }, 16, 208, 210, 18);
+            Put(new Label { Text = "On the website: platforms" }, 258, 208, 190, 18);
+            Put(games, 16, 228, 230, 140);
+            Put(platforms, 258, 228, 186, 140);
             foreach (var g in Catalog.Games) games.Items.Add(g, settings.Games.Contains(g.Id));
             foreach (var p in Catalog.Platforms) platforms.Items.Add(p, settings.Platforms.Contains(p.Id));
-            Put(enter, 16, 346, 428, 24);
+            Put(enter, 16, 374, 428, 24);
             enter.Checked = settings.PressEnter;
 
             Put(new Label { ForeColor = Color.FromArgb(150, 60, 20), Text = "Good to know: Take-Two's terms, which cover its games and SHiFT, restrict scripts and "
-                + "bots and let them suspend accounts. Typed codes are no exception, so this is at your own risk." }, 16, 384, 428, 50);
+                + "bots and let them suspend accounts. Typed codes are no exception, so this is at your own risk." }, 16, 412, 428, 50);
 
             var ok = new Button { Text = "Save" };
             var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel };
-            Put(ok, 268, 454, 84, 30);
-            Put(cancel, 360, 454, 84, 30);
+            Put(ok, 268, 482, 84, 30);
+            Put(cancel, 360, 482, 84, 30);
             ok.Click += Save;
             AcceptButton = ok;
             CancelButton = cancel;
@@ -286,6 +282,7 @@ namespace ShiftKey
             settings.MenuHotkey = (Keys)menuHotkey.Tag;
             settings.EnterDelay = enterDelay.Value;
             settings.AnswerWait = answerWait.Value;
+            settings.MissLimit = (int)missLimit.Value;
             settings.TryOldCodes = old.Checked;
             settings.Games = games.CheckedItems.Cast<Named>().Select(n => n.Id).ToList();
             settings.Platforms = platforms.CheckedItems.Cast<Named>().Select(n => n.Id).ToList();
@@ -342,6 +339,7 @@ namespace ShiftKey
         readonly Typist typist;
         readonly NotifyIcon icon = new NotifyIcon();
         CancellationTokenSource run;
+        Picker picker;
         bool choosing;
 
         public Tray()
@@ -352,7 +350,7 @@ namespace ShiftKey
             overlay = new Overlay(settings, Command);
             var unused = overlay.Handle; // created now so that progress can be posted to this thread
             typist = new Typist(settings, p => overlay.BeginInvoke((Action)(() => overlay.Show(p))),
-                spot => overlay.Invoke((Action)(() => overlay.MoveOff(spot))));
+                part => overlay.Invoke((Action)(() => overlay.MoveOff(part))), Pick);
 
             var menu = new ContextMenuStrip();
             menu.Items.Add("Show the overlay", null, delegate { ShowOverlay(); });
@@ -372,6 +370,7 @@ namespace ShiftKey
                 if (settings.Exists) Bind();
                 else Choose();
                 ShowOverlay();
+                Run(stop => typist.Preview(stop));
                 if (App.Testing) PressRepeatedly();
             });
         }
@@ -382,7 +381,8 @@ namespace ShiftKey
         {
             if (m.Msg == 0x0312 && !choosing) // WM_HOTKEY
             {
-                if (m.WParam.ToInt32() == StartKey) Toggle(null);
+                if (picker != null) { if (m.WParam.ToInt32() == StartKey) picker.Accept(); }
+                else if (m.WParam.ToInt32() == StartKey) Toggle(null);
                 else if (overlay.Visible) overlay.Hide();
                 else ShowOverlay();
             }
@@ -420,8 +420,36 @@ namespace ShiftKey
             }
         }
 
+        // Lets the person drag a box over a picture of the game. Runs on this thread, whichever thread asks.
+        Task<Picked> Pick(Target game, string text, Step start, CancellationToken stop)
+        {
+            return ((Task<Picked>)overlay.Invoke((Func<Task<Picked>>)(() => PickHere(game, text, start, stop))));
+        }
+
+        async Task<Picked> PickHere(Target game, string text, Step start, CancellationToken stop)
+        {
+            overlay.Hide();
+            await Task.Delay(250, stop); // so the overlay is not in the picture
+            game.Check(stop);
+            var area = game.Area();
+            var picture = Target.Look(area);
+            Rectangle? box = null;
+            try
+            {
+                using (picker = new Picker(area, picture, text, start == null ? Rectangle.Empty : start.In(area.Size)))
+                    box = await picker.Ask(game, stop);
+                return box == null ? null : new Picked { Picture = picture, Box = Step.Around(box.Value, area.Size) };
+            }
+            finally
+            {
+                picker = null;
+                if (box == null) picture.Dispose();
+            }
+        }
+
         void ShowOverlay()
         {
+            if (picker != null) return;
             if (run == null) typist.ShowMenu();
             else overlay.Show();
         }
@@ -439,13 +467,14 @@ namespace ShiftKey
         void Command(string name)
         {
             if (name == "hide") { overlay.Hide(); return; }
+            if (name == "close") { Exit(); return; }
             if (name == "start") { Toggle(null); return; }
             if (run != null) return;
-            if (name == "use-enter") Toggle("enter");
-            else if (name == "use-none") Toggle("none");
+            if (name.StartsWith("use-")) Toggle(name.Substring(4)); // enter, none, passed or failed
+            else if (name == "retry") typist.RetryFailed();
             else if (name == "skip") typist.Skip();
             else if (name == "repeat") typist.Repeat();
-            else if (name == "teach") typist.ForgetSteps();
+            else if (name == "teach") typist.TeachAgain();
             else if (name == "settings") Choose();
             else if (name == "used") PickUsed();
             else if (name == "update") Run(stop => typist.Update(stop));
@@ -453,11 +482,11 @@ namespace ShiftKey
             {
                 if (name == "game-mode") settings.InGame = true;
                 else if (name == "web-mode") settings.InGame = false;
+                else if (name == "others") settings.ToggleOtherGames();
                 else
                 {
-                    var games = Catalog.Games.Where(g => Catalog.MenuOf(g.Id) != null).ToList();
-                    var at = games.FindIndex(g => g.Id == settings.Game) + (name == "next" ? 1 : -1);
-                    settings.Game = games[(at + games.Count) % games.Count].Id;
+                    settings.Turn(name == "next" ? 1 : -1);
+                    typist.ChosenByHand = settings.InGame && !settings.OtherGames;
                 }
                 settings.Save();
                 typist.Changed();
@@ -503,9 +532,12 @@ namespace ShiftKey
             else icon.ShowBalloonTip(5000, "No code list yet", "The community lists could not be reached.", ToolTipIcon.Warning);
         }
 
-        void Exit()
+        // Quits. A run is stopped first, so that no key is left held down and the last code is saved.
+        async void Exit()
         {
+            overlay.Hide();
             if (run != null) run.Cancel();
+            for (var i = 0; i < 30 && run != null; i++) await Task.Delay(100);
             icon.Visible = false;
             Application.Exit();
         }

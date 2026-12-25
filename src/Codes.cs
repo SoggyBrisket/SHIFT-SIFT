@@ -113,10 +113,12 @@ namespace ShiftKey
         }
 
         // Only codes from my-codes.txt can have no game. They are offered to every game.
-        public bool Fits(string game, string platform)
+        public bool IsFor(string game)
         {
-            return (Games.Count == 0 || Games.Contains(game)) && (AnyPlatform || Platforms.Contains(platform));
+            return Games.Count == 0 || (game == Settings.AllGames ? Games.Any(g => g != "other") : Games.Contains(game));
         }
+
+        public bool Fits(string game, string platform) { return IsFor(game) && (AnyPlatform || Platforms.Contains(platform)); }
     }
 
     public class CodeList
@@ -321,15 +323,15 @@ namespace ShiftKey
 
     public class UsedCode
     {
-        public string Code, Game, Platform, Day, Reward;
+        public string Code, Game, Platform, Day, Reward, Result = "";
         public override string ToString()
         {
             return Code + "   " + Catalog.NameOf(Catalog.Games, Game) + ", " + Catalog.NameOf(Catalog.Platforms, Platform)
-                + "   " + Day + (Reward == "" ? "" : "   " + Reward);
+                + "   " + Day + (Result == "" ? "" : "   " + Result) + (Reward == "" ? "" : "   " + Reward);
         }
     }
 
-    // The codes already entered, one per line: code|game|platform|day|reward.
+    // The codes already entered, one per line: code|game|platform|day|reward|result. Older versions left out the result.
     // SHiFT accepts a code once for each game it covers, so every game and platform is remembered separately.
     public class History
     {
@@ -342,7 +344,10 @@ namespace ShiftKey
             foreach (var line in File.ReadAllLines(FilePath))
             {
                 var p = line.Split(new[] { '|' }, 5);
-                if (p.Length == 5) used.Add(new UsedCode { Code = p[0], Game = p[1], Platform = p[2], Day = p[3], Reward = p[4] });
+                if (p.Length != 5) continue;
+                var result = ShiftKey.Result.All.FirstOrDefault(r => p[4].EndsWith("|" + r)) ?? "";
+                var reward = result == "" ? p[4].TrimEnd('|') : p[4].Substring(0, p[4].Length - result.Length - 1);
+                used.Add(new UsedCode { Code = p[0], Game = p[1], Platform = p[2], Day = p[3], Reward = reward, Result = result });
             }
         }
 
@@ -354,11 +359,17 @@ namespace ShiftKey
             return used.Any(u => u.Code == code && u.Game == game && u.Platform == platform);
         }
 
-        public void Add(string code, string game, string platform, string reward)
+        public void Add(string code, string game, string platform, string reward, string result)
         {
             if (Has(code, game, platform)) return;
             used.Add(new UsedCode { Code = code, Game = game, Platform = platform, Day = DateTime.Now.ToString("yyyy-MM-dd"),
-                Reward = Regex.Replace(reward, @"\s+", " ") });
+                Reward = Regex.Replace(reward, @"\s+", " "), Result = result });
+            Save();
+        }
+
+        public void Mark(string code, string game, string platform, string result)
+        {
+            foreach (var u in used.Where(u => u.Code == code && u.Game == game && u.Platform == platform)) u.Result = result;
             Save();
         }
 
@@ -367,12 +378,13 @@ namespace ShiftKey
         public string Describe(string code)
         {
             return string.Join("; ", used.Where(u => u.Code == code).Select(u => Catalog.NameOf(Catalog.Games, u.Game) + ", "
-                + Catalog.NameOf(Catalog.Platforms, u.Platform) + " " + u.Day));
+                + Catalog.NameOf(Catalog.Platforms, u.Platform) + " " + u.Day
+                + (u.Result == "" ? "" : " " + u.Result)));
         }
 
         void Save()
         {
-            App.WriteText(FilePath, string.Concat(used.Select(u => string.Join("|", u.Code, u.Game, u.Platform, u.Day, u.Reward) + "\n")));
+            App.WriteText(FilePath, string.Concat(used.Select(u => string.Join("|", u.Code, u.Game, u.Platform, u.Day, u.Reward, u.Result) + "\n")));
         }
     }
 }
