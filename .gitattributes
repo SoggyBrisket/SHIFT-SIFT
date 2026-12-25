@@ -1,2 +1,5 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Windows batch files need Windows line endings, also in GitHub's ZIP download
+*.cmd text eol=crlf
