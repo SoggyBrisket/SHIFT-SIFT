@@ -1,0 +1,7 @@
+# Built by "Start ShiftKey.cmd"
+*.exe
+
+# Written while ShiftKey runs. codes.csv also records which codes you entered.
+codes.csv
+codes.csv.tmp
+my-codes.txt
